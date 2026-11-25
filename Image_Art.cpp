@@ -32,6 +32,7 @@
 #define POLYGON true;
 #define SHOW_GRAYS false;
 #define SHOW_EDGES false;
+#define SHOW_DILATE_ERODE false;
 #define PALETTE 0
 #define EARLY_PALETTE false;
 #define SEEDS_OUT false;
@@ -71,6 +72,7 @@ int main(int argc, char** argv)
 	bool polygon = POLYGON;
 	bool show_grays = SHOW_GRAYS;
 	bool show_edges = SHOW_EDGES;
+	bool show_dilation_erosion = SHOW_DILATE_ERODE;
 	int palette = PALETTE;
 	bool early_palette = EARLY_PALETTE;
 	bool seeds_out = SEEDS_OUT;
@@ -483,6 +485,16 @@ int main(int argc, char** argv)
 					show_grays = false;
 				}
 			}
+			else if ((tag == "show_dilate_erode") || (tag == "show_dilation_erosion"))
+			{
+				if (atoi(value.c_str()) > 0)
+				{
+					show_dilation_erosion = true;
+				}
+				else {
+					show_dilation_erosion = false;
+				}
+			}
 			else if ((tag == "si") || (tag == "seeds_in"))
 			{
 				seeds_in = value.c_str();
@@ -893,6 +905,75 @@ int main(int argc, char** argv)
 				//delete edge;
 				std::cout << ".";
 			}
+
+			delete gray;
+			delete image;
+			std::cout << "\nDone.\n";
+		}
+		else if (show_dilation_erosion) //diagnostic mode that runs a dilation and an erosion then prints out the respective edges
+		{
+			unsigned char* data = NULL;
+			int width, height, colorchannels;
+			ImageData* image = NULL;
+			GradData* gray = NULL;
+			GradData* preprocessed_gray = NULL;
+			GradData* edge;
+
+			data = stbi_load(filename.c_str(), &width, &height, &colorchannels, 0);
+
+			if (NULL != data)
+			{
+				std::cout << "X: " << width << " Y: " << height << " Colorchannels: " << colorchannels << "\n";
+			}
+			else {
+				throw (std::runtime_error("Unable to load image.\n"));
+			}
+		
+			image = new ImageData(data, width, height, colorchannels, false);
+			if (NULL == image)
+			{
+				throw (std::runtime_error("Failed to create ImageData object.\n"));
+			}
+			std::cout << "show_dilation_erosion mode.\n";
+			gray = image->gen_gray(channel, nchannel);
+			ImageData* gray_image = gray->Gradient2Image(1);
+			temppath = path;
+			temppath.append(newname).append("_gray");
+			gray_image->write_file(temppath);
+			delete gray_image;
+			std::cout << ".";
+			int modes = 0;
+			int custom_modes = 0; //TODO: there is probably a way to combine this into modes, but I don't know enough about how modes works
+
+			if (pre_erode_shape > 1)
+			{
+				custom_modes += 1;
+			}
+			if (pre_dilate_shape > 1)
+			{
+				custom_modes += 2;
+			}
+			
+			preprocessed_gray = gray->Preprocess_Gray(1, 1, pre_erode_shape, preproc_windowsize, custom_modes, custom_struct, custom_struct_size);
+			edge = preprocessed_gray->Generate_Gradient(1, gradthickness, xdiv, ydiv, k);
+			gray_image = edge->Gradient2Image(0);
+			temppath = path;
+			temppath.append(newname).append("_edge_").append("erode");
+			gray_image->write_file(temppath);
+			delete gray_image;
+			delete edge;
+			delete preprocessed_gray;
+			std::cout << ".";
+			preprocessed_gray = gray->Preprocess_Gray(1, 0, pre_dilate_shape, preproc_windowsize, custom_modes, custom_struct, custom_struct_size);
+			edge = preprocessed_gray->Generate_Gradient(1, gradthickness, xdiv, ydiv, k);
+			gray_image = edge->Gradient2Image(0);
+			temppath = path;
+			temppath.append(newname).append("_edge_").append("dilate");
+			gray_image->write_file(temppath);
+			delete gray_image;
+			delete edge;
+			delete preprocessed_gray;
+			std::cout << ".";
 
 			delete gray;
 			delete image;

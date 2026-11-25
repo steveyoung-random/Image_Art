@@ -15,6 +15,9 @@ ImageData::ImageData(unsigned char* data_in, int w, int h, int n, bool frac_valu
 	width = w;
 	height = h;
 	colorchannels = n;
+	if (n > 3){ //if there's an alpha channel, ignore it
+		colorchannels = 3;
+	}
 	brush = NULL;
 	// Start with white background color.
 	for (int i = 0; i < colorchannels; ++i)
@@ -28,7 +31,7 @@ ImageData::ImageData(unsigned char* data_in, int w, int h, int n, bool frac_valu
 		throw (std::runtime_error("Unable to allocate memory for ImageData.\n"));
 	}
 #ifdef USE_CUDA
-	c_device_data = UCharArray(w * colorchannels, h, false);
+	c_device_data = UCharArray(width * colorchannels, height, false);
 #endif
 	if (frac_values)
 	{
@@ -38,7 +41,7 @@ ImageData::ImageData(unsigned char* data_in, int w, int h, int n, bool frac_valu
 			throw (std::runtime_error("Unable to allocate wide memory for ImageData.\n"));
 		}
 #ifdef USE_CUDA
-		c_device_data_wide = FloatArray(w * colorchannels, h, false);
+		c_device_data_wide = FloatArray(width * colorchannels, height, false);
 #endif
 	}
 	else {
@@ -49,10 +52,22 @@ ImageData::ImageData(unsigned char* data_in, int w, int h, int n, bool frac_valu
 		Reset();
 	}
 	else {
-		int max_pos = width * height * colorchannels;
-		for (int pos = 0; pos < max_pos; pos++)
-		{
-			data[pos] = data_in[pos];
+		int max_pos = width * height * n;
+		if (n > 3){
+			int pos = 0;
+			for (int i = 0; i < max_pos; i+=n) //copy over the first three channels but skip anything after
+			{
+				data[pos] = data_in[i];
+				data[pos+1] = data_in[i+1];
+				data[pos+2] = data_in[i+2];
+				pos += 3;
+			}
+			max_pos = width * height * colorchannels;
+		} else {
+			for (int pos = 0; pos < max_pos; pos++)
+			{
+				data[pos] = data_in[pos];
+			}
 		}
 #ifdef USE_CUDA
 		if (!CopyFromHost(data, max_pos, c_device_data))
@@ -62,9 +77,22 @@ ImageData::ImageData(unsigned char* data_in, int w, int h, int n, bool frac_valu
 #endif
 		if (frac_values)
 		{
-			for (int pos = 0; pos < max_pos; pos++)
-			{
-				data_wide[pos] = (float)data_in[pos];
+			if (n > 3){
+				max_pos = width * height * n;
+				int pos = 0;
+				for (int i = 0; i < max_pos; i+=n) //copy over the first three channels but skip anything after
+				{
+					data[pos] = data_in[i];
+					data[pos+1] = data_in[i+1];
+					data[pos+2] = data_in[i+2];
+					pos += 3;
+				}
+				max_pos = width * height * colorchannels;
+			} else {
+				for (int pos = 0; pos < max_pos; pos++)
+				{
+					data[pos] = data_in[pos];
+				}
 			}
 #ifdef USE_CUDA
 			if (!CopyFromHost(data_wide, max_pos, c_device_data_wide))
