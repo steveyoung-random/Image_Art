@@ -202,7 +202,7 @@ bool SPixelData::CopyData(SPixelData* sp)
 			data[pos] = sp->data[pos];
 		}
 #ifdef USE_CUDA
-		c_device_data = IntArray(width, height, false);
+		//c_device_data = IntArray(width, height, false); // Not needed, because c_device_data is allocated in constructor, and this leaves a memory leak.
 		if (!CopyFromHost(data, max_pos, c_device_data))
 		{
 			throw std::runtime_error("Failed to copy SPixelData to c_device_data in CopyData.\n");
