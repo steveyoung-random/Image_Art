@@ -7,6 +7,8 @@
 #include <list>
 #include <fstream>
 #include <string>
+#include <vector>
+#include <array>
 
 #define PREWINDOW 3
 #define POSTWINDOW 0
@@ -30,12 +32,14 @@
 #define POLYGON true;
 #define SHOW_GRAYS false;
 #define SHOW_EDGES false;
+#define SHOW_DILATE_ERODE false;
 #define PALETTE 0
 #define EARLY_PALETTE false;
 #define SEEDS_OUT false;
 #define CLOSE_FIRST false;
 #define TEST_FILE "test.jpg"
 #define CONFIG_FILE "config.txt"
+#define SHAPE_FILE "shape.txt" //used to define a custom structuring element
 #define MAX_INPUTS 50
 // File outputs: 1: gray+edge+skeleton+paintpath, 2: base PNG, 4: base SVG, 8: post PNG, 16: post SVG, 32: paint
 #ifdef USE_CUDA 
@@ -68,6 +72,7 @@ int main(int argc, char** argv)
 	bool polygon = POLYGON;
 	bool show_grays = SHOW_GRAYS;
 	bool show_edges = SHOW_EDGES;
+	bool show_dilation_erosion = SHOW_DILATE_ERODE;
 	int palette = PALETTE;
 	bool early_palette = EARLY_PALETTE;
 	bool seeds_out = SEEDS_OUT;
@@ -91,14 +96,18 @@ int main(int argc, char** argv)
 		std::string filename = "";
 		std::string newname = "";
 		std::string configname = "";
+		std::string shapefile = "";
 #ifdef TEST
 		filename = TEST_FILE;
 		path = PATH;
 		newname = OUTPUT;
 		configname = CONFIG_FILE;
+		shapefile = SHAPE_FILE;
 #endif // TEST
 		std::string tag;
 		std::string value;
+		std::vector<unsigned short> custom_struct; //A vector that holds the coordinates of each pixel to check
+		int custom_struct_size = 0;
 
 		int argument = 1;
 		int index = 0; 
@@ -234,6 +243,10 @@ int main(int argc, char** argv)
 			else if (tag == "contrast")
 			{
 				contrast_radius = atoi(value.c_str());
+			}
+			else if ((tag == "custom") || (tag == "struct") || (tag == "shape"))
+			{
+				shapefile = value.c_str();
 			}
 			else if ((tag == "dilate") || (tag == "predilate") || (tag == "pre_dilate") || (tag == "pre-dilate"))
 			{
@@ -472,6 +485,16 @@ int main(int argc, char** argv)
 					show_grays = false;
 				}
 			}
+			else if ((tag == "show_dilate_erode") || (tag == "show_dilation_erosion"))
+			{
+				if (atoi(value.c_str()) > 0)
+				{
+					show_dilation_erosion = true;
+				}
+				else {
+					show_dilation_erosion = false;
+				}
+			}
 			else if ((tag == "si") || (tag == "seeds_in"))
 			{
 				seeds_in = value.c_str();
@@ -547,6 +570,55 @@ int main(int argc, char** argv)
 		{
 			postproc_windowsize = 0;
 			postgap = 0;
+		}
+		//If the value given for any structuring element shape is not 0 or 1, then look for a custom one
+		if ((pre_dilate_shape > 1) || (pre_erode_shape > 1) || (post_dilate_shape > 1) || (post_erode_shape > 1))
+		{
+			std::fstream custom(shapefile, std::fstream::in);
+			int is_even = 0; //0 if odd, 1 if even. Integer instead of bool so can add/subtract with it
+			if (!custom.is_open()){
+				std::cout << "Custom structuring element file not found\n";
+				exit(1);
+			} else {
+				if (getline(custom, value)){
+					custom_struct_size = atoi(value.c_str());
+					//If the given size is even, pretends there is an extra column and row of 0s to the right and bottom so a center point can be found
+					if ((custom_struct_size % 2) == 0){
+						custom_struct_size += 1;
+						is_even = 1;
+					}
+				} else {
+					std::cout << "Issue reading custom structuring element data\n";
+					exit(1);
+				}
+				char val;
+				for (int a = 0; a < (custom_struct_size - is_even); a++) { //loop through all the rows
+					if (getline(custom, value)){
+						for (int i = 0; i < (custom_struct_size - is_even); i++){ //loop through all the values in each row
+							if (i < value.length()){
+								val = value.at(i);	
+							} else {
+								val = '0';
+							}
+							if (val == '1'){
+								unsigned short struct_index;
+								struct_index = (a*custom_struct_size)+i;
+								custom_struct.push_back(struct_index);
+							}
+						}
+					}
+				 	else {
+						std::cout << "Issue reading custom structuring element data\n";
+						exit(1);
+					}
+				}
+				custom_struct.shrink_to_fit();
+				custom.close();
+			}
+			if (custom_struct.size() < 1) {
+				std::cout << "Custom structuring element is empty\n";
+				exit(1);
+			}
 		}
 		std::cout << "Filename: " << filename << "\n";
 		std::cout << "Show Grayscales: " << show_grays << " Show Edges: " << show_edges << "\n";
@@ -776,6 +848,7 @@ int main(int argc, char** argv)
 			std::cout << ".";
 			int steps;
 			int modes = 0;
+			int custom_modes = 0; //TODO: there is probably a way to combine this into modes, but I don't know enough about how modes works
 
 			if (close_first)
 			{
@@ -784,15 +857,22 @@ int main(int argc, char** argv)
 			else {
 				steps = 9;
 			}
-			if (pre_erode_shape)
+			if (pre_erode_shape == 1)
 			{
 				modes += steps;
 			}
-			if (pre_dilate_shape)
+			if (pre_dilate_shape == 1)
 			{
 				modes += (15 - steps);
 			}
-
+			if (pre_erode_shape > 1)
+			{
+				custom_modes += 1;
+			}
+			if (pre_dilate_shape > 1)
+			{
+				custom_modes += 2;
+			}
 			int w_size;
 			if (preproc_windowsize < 13)
 			{
@@ -800,7 +880,7 @@ int main(int argc, char** argv)
 			}
 			for (w_size = 3; w_size <= preproc_windowsize; w_size += (int)(((preproc_windowsize - 3) / 5)))
 			{
-				preprocessed_gray = gray->Preprocess_Gray(4, steps, modes, w_size);
+				preprocessed_gray = gray->Preprocess_Gray(4, steps, modes, w_size, custom_modes, custom_struct, custom_struct_size);
 				edge = preprocessed_gray->Generate_Gradient(1, gradthickness, xdiv, ydiv, k);
 				gray_image = edge->Gradient2Image(0);
 				temppath = path;
@@ -825,6 +905,75 @@ int main(int argc, char** argv)
 				//delete edge;
 				std::cout << ".";
 			}
+
+			delete gray;
+			delete image;
+			std::cout << "\nDone.\n";
+		}
+		else if (show_dilation_erosion) //diagnostic mode that runs a dilation and an erosion then prints out the respective edges
+		{
+			unsigned char* data = NULL;
+			int width, height, colorchannels;
+			ImageData* image = NULL;
+			GradData* gray = NULL;
+			GradData* preprocessed_gray = NULL;
+			GradData* edge;
+
+			data = stbi_load(filename.c_str(), &width, &height, &colorchannels, 0);
+
+			if (NULL != data)
+			{
+				std::cout << "X: " << width << " Y: " << height << " Colorchannels: " << colorchannels << "\n";
+			}
+			else {
+				throw (std::runtime_error("Unable to load image.\n"));
+			}
+		
+			image = new ImageData(data, width, height, colorchannels, false);
+			if (NULL == image)
+			{
+				throw (std::runtime_error("Failed to create ImageData object.\n"));
+			}
+			std::cout << "show_dilation_erosion mode.\n";
+			gray = image->gen_gray(channel, nchannel);
+			ImageData* gray_image = gray->Gradient2Image(1);
+			temppath = path;
+			temppath.append(newname).append("_gray");
+			gray_image->write_file(temppath);
+			delete gray_image;
+			std::cout << ".";
+			int modes = 0;
+			int custom_modes = 0; //TODO: there is probably a way to combine this into modes, but I don't know enough about how modes works
+
+			if (pre_erode_shape > 1)
+			{
+				custom_modes += 1;
+			}
+			if (pre_dilate_shape > 1)
+			{
+				custom_modes += 2;
+			}
+			
+			preprocessed_gray = gray->Preprocess_Gray(1, 1, pre_erode_shape, preproc_windowsize, custom_modes, custom_struct, custom_struct_size);
+			edge = preprocessed_gray->Generate_Gradient(1, gradthickness, xdiv, ydiv, k);
+			gray_image = edge->Gradient2Image(0);
+			temppath = path;
+			temppath.append(newname).append("_edge_").append("erode");
+			gray_image->write_file(temppath);
+			delete gray_image;
+			delete edge;
+			delete preprocessed_gray;
+			std::cout << ".";
+			preprocessed_gray = gray->Preprocess_Gray(1, 0, pre_dilate_shape, preproc_windowsize, custom_modes, custom_struct, custom_struct_size);
+			edge = preprocessed_gray->Generate_Gradient(1, gradthickness, xdiv, ydiv, k);
+			gray_image = edge->Gradient2Image(0);
+			temppath = path;
+			temppath.append(newname).append("_edge_").append("dilate");
+			gray_image->write_file(temppath);
+			delete gray_image;
+			delete edge;
+			delete preprocessed_gray;
+			std::cout << ".";
 
 			delete gray;
 			delete image;
@@ -871,10 +1020,12 @@ int main(int argc, char** argv)
 			}
 			if (postproc_windowsize > 0)
 			{
+			//TODO: need to look at this to accomodate custom dilation/erosion shapes
+			//the function expects the possibility of multiple steps and bit-packed information but it's never used that way
 				std::cout << "\nStart postprocessing ";
-				workspace->Postprocess_SuperPixels(1, 1, post_erode_shape, postproc_windowsize);
+				workspace->Postprocess_SuperPixels(1, 1, post_erode_shape, postproc_windowsize, custom_struct, custom_struct_size);
 				std::cout << ".";
-				workspace->Postprocess_SuperPixels(1, 0, post_dilate_shape, (postproc_windowsize - postgap));
+				workspace->Postprocess_SuperPixels(1, 0, post_dilate_shape, (postproc_windowsize - postgap), custom_struct, custom_struct_size);
 				std::cout << ".";
 				workspace->FindPaths(1, polygon, fine);
 				std::cout << ".";
@@ -977,7 +1128,8 @@ int main(int argc, char** argv)
 			}
 			int steps;
 			int modes = 0;
-
+			int custom_modes = 0;
+			//TODO: handle modes bit-packing with custom struct info?
 			if (close_first)
 			{
 				steps = 6;
@@ -985,16 +1137,24 @@ int main(int argc, char** argv)
 			else {
 				steps = 9;
 			}
-			if (pre_erode_shape)
+			if (pre_erode_shape == 1)
 			{
 				modes += steps;
 			}
-			if (pre_dilate_shape)
+			if (pre_dilate_shape == 1)
 			{
 				modes += (15 - steps);
 			}
+			if (pre_erode_shape > 1)
+			{
+				custom_modes += 1;
+			}
+			if (pre_dilate_shape > 1)
+			{
+				custom_modes += 2;
+			}
 
-			workspace->Preprocess_Gray(4, steps, modes, preproc_windowsize);
+			workspace->Preprocess_Gray(4, steps, modes, preproc_windowsize, custom_modes, custom_struct, custom_struct_size);
 			std::cout << ".";
 			workspace->Generate_Gradient(1, gradthickness, xdiv, ydiv, k);
 			std::cout << ".";
@@ -1071,10 +1231,12 @@ int main(int argc, char** argv)
 					}
 					if (postproc_windowsize > 0)
 					{
+					//TODO: need to look at this to accomodate custom dilation/erosion shapes
+					//the function expects the possibility of multiple steps and bit-packed information but it's never used that way
 						std::cout << "\nStart postprocessing ";
-						workspace->Postprocess_SuperPixels(1, 1, post_erode_shape, postproc_windowsize);
+						workspace->Postprocess_SuperPixels(1, 1, post_erode_shape, postproc_windowsize, custom_struct, custom_struct_size);
 						std::cout << ".";
-						workspace->Postprocess_SuperPixels(1, 0, post_dilate_shape, (postproc_windowsize - postgap));
+						workspace->Postprocess_SuperPixels(1, 0, post_dilate_shape, (postproc_windowsize - postgap), custom_struct, custom_struct_size);
 						std::cout << ".";
 						workspace->FindPaths(1, polygon, fine);
 						std::cout << ".";
